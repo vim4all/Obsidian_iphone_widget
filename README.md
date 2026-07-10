@@ -68,11 +68,29 @@ read: false
 
 The ratio of `true` keys drives the color intensity of that day's cell in the "Last 7 Days" heatmap (empty/gray if the note doesn't exist or has no boolean keys).
 
+### Rest days
+
+Add `day_off: true` to a daily note's frontmatter to mark it as a deliberate day off:
+
+```yaml
+---
+day_off: true
+---
+```
+
+- On **today's** note: silences the focus reminder, morning kickoff, evening summary, undone-tasks nag, and time-block nudges for that day. The widget itself still renders normally.
+- On **tomorrow's** note: the planning nag won't treat it as a missing plan.
+- If yesterday or the day before is marked a rest day, the streak-break alert won't fire — a deliberate day off is never counted as evidence of a broken streak.
+
+Weekly review is unaffected — it's a factual recap of the trailing 7 days, not a nag.
+
 ## Notifications
 
 Every notification feature piggybacks on the widget's own refresh cycle — Scriptable widgets have no native repeating-timer API, so there's no background process. Each time iOS redraws the widget (`refreshAfterDate` asks for ~15 minutes, but the OS throttles actual cadence based on usage, so it's "roughly" not exact), the script checks every rule below and fires whichever ones are due. State (last-sent timestamps, once-per-day flags) is stored in the iOS Keychain so it survives across refreshes and even if the vault briefly can't be read.
 
 If you need *guaranteed* exact timing instead of "roughly, whenever the widget happens to refresh," the reliable alternative is a Shortcuts **Personal Automation** (Time of Day, repeating) that runs this script directly — the script behaves the same either way.
+
+Every notification also links directly to the relevant daily note via Obsidian's `obsidian://` URI scheme — tapping one opens that note in Obsidian instead of just opening Scriptable. This requires `OBSIDIAN_VAULT_NAME` in the script to match your vault's actual name *inside the Obsidian app* (which may differ from the Scriptable bookmark name or the on-disk folder name).
 
 ### Focus reminders
 
@@ -145,6 +163,8 @@ All tunable constants live near the top of `ObsidianDailyWidget.js`, grouped by 
 |---|---|---|
 | `BOOKMARK_NAME` | `"Vault"` | Scriptable bookmark pointing at the vault root |
 | `DAILY_FOLDER` | `"00_Daily"` | subfolder containing `YYYY-MM-DD.md` notes |
+| `REST_DAY_FRONTMATTER_KEY` | `"day_off"` | frontmatter key marking a rest day |
+| `OBSIDIAN_VAULT_NAME` | `"RemoteKnowledgeBase"` | vault name as known to the Obsidian app, for tap-to-open links |
 | `REMINDERS_ENABLED` | `true` | master toggle for focus reminders |
 | `REMINDER_INTERVAL_MINUTES` | `30` | base focus-reminder cadence |
 | `WORK_START_HOUR` / `WORK_END_HOUR` | `9` / `18` | focus-reminder active window |

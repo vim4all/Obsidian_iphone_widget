@@ -53,11 +53,29 @@
 // WEEKLY_REVIEW_DAY (Sunday by default) you get a habit-completion % recap
 // for the trailing 7 days. Independently, any day you have two days running
 // at 0% habit completion, you get a one-off streak-break alert (not
-// repeated like the nags above — just once per day it's detected).
+// repeated like the nags above — just once per day it's detected). A day
+// marked as a rest day (see below) is never used as evidence of a broken
+// streak.
+//
+// Rest days: add `day_off: true` to a daily note's frontmatter to mark it
+// as a deliberate day off. All of today's reminders/nags go silent for that
+// note, and if tomorrow's note is marked this way the planning nag won't
+// fire about it being "missing" a plan.
+//
+// Tap-to-open: every notification links to the relevant daily note via
+// Obsidian's obsidian:// URI scheme, so tapping one jumps straight to the
+// note instead of just opening Scriptable. Requires OBSIDIAN_VAULT_NAME
+// below to match your vault's actual name inside the Obsidian app.
 
 const BOOKMARK_NAME = "Vault"
 const DAILY_FOLDER = "00_Daily"
 const HEADING_REGEX = /^#+\s*Day planner/i
+const REST_DAY_FRONTMATTER_KEY = "day_off"
+
+// Must match the vault's name as it appears inside the Obsidian app itself —
+// not necessarily the same as BOOKMARK_NAME or the on-disk folder name.
+// Used to build tap-to-open links on notifications (obsidian:// URI scheme).
+const OBSIDIAN_VAULT_NAME = "RemoteKnowledgeBase"
 
 const TAG_COLORS = {
   tstrt: new Color("#af52de"),
@@ -263,6 +281,15 @@ function habitCompletion(frontmatter) {
   return { done, total: habitKeys.length }
 }
 
+function isRestDay(frontmatter) {
+  return frontmatter[REST_DAY_FRONTMATTER_KEY] === "true"
+}
+
+function obsidianNoteURL(noteDateId) {
+  const filePath = `${DAILY_FOLDER}/${noteDateId}`
+  return `obsidian://open?vault=${encodeURIComponent(OBSIDIAN_VAULT_NAME)}&file=${encodeURIComponent(filePath)}`
+}
+
 function getKeychainTimestamp(key) {
   if (!Keychain.contains(key)) return 0
   return Number(Keychain.get(key))
@@ -280,12 +307,13 @@ function setKeychainDate(key, id) {
   Keychain.set(key, id)
 }
 
-async function sendNotification(title, body, threadIdentifier) {
+async function sendNotification(title, body, threadIdentifier, options = {}) {
   const n = new Notification()
   n.title = title
   n.body = body
-  n.sound = "default"
+  n.sound = options.sound || "default"
   n.threadIdentifier = threadIdentifier
+  if (options.openURL) n.openURL = options.openURL
   n.setTriggerDate(new Date(Date.now() + 2000))
   await n.schedule()
 }
@@ -309,8 +337,8 @@ function computeReminderInterval(tasks) {
   return REMINDER_INTERVAL_MINUTES
 }
 
-async function maybeSendFocusReminder(tasks) {
-  if (!REMINDERS_ENABLED) return
+async function maybeSendFocusReminder(tasks, isRestDayToday) {
+  if (!REMINDERS_ENABLED || isRestDayToday) return
   const now = new Date()
   if (!WORK_DAYS.includes(now.getDay())) return
   if (now.getHours() < WORK_START_HOUR || now.getHours() >= WORK_END_HOUR) return
@@ -321,11 +349,14 @@ async function maybeSendFocusReminder(tasks) {
   const elapsedMin = (Date.now() - getKeychainTimestamp(LAST_REMINDER_KEY)) / 60000
   if (elapsedMin < interval) return
 
-  await sendNotification("Stick to the plan", focusReminderMessage(tasks), "focus-reminder")
+  await sendNotification("Stick to the plan", focusReminderMessage(tasks), "focus-reminder", {
+    openURL: obsidianNoteURL(todayId()),
+  })
   setKeychainTimestamp(LAST_REMINDER_KEY, Date.now())
 }
 
-async function maybeSendMorningKickoff(tasks) {
+async function maybeSendMorningKickoff(tasks, isRestDayToday) {
+  if (isRestDayToday) return
   const now = new Date()
   if (
     now.getHours() < MORNING_KICKOFF_HOUR ||
@@ -339,11 +370,14 @@ async function maybeSendMorningKickoff(tasks) {
   if (pending.length === 0) return
   const top = pending.find((t) => t.tags.includes("timp")) || pending[0]
 
-  await sendNotification("First move", `Start here: ${top.text}`, "morning-kickoff")
+  await sendNotification("First move", `Start here: ${top.text}`, "morning-kickoff", {
+    openURL: obsidianNoteURL(today),
+  })
   setKeychainDate(LAST_MORNING_KEY, today)
 }
 
-async function maybeSendEveningSummary(tasks) {
+async function maybeSendEveningSummary(tasks, isRestDayToday) {
+  if (isRestDayToday) return
   const now = new Date()
   if (
     now.getHours() < EVENING_SUMMARY_HOUR ||
@@ -367,7 +401,7 @@ async function maybeSendEveningSummary(tasks) {
     body += " Everything's closed out — nice."
   }
 
-  await sendNotification("Day wrap-up", body, "evening-summary")
+  await sendNotification("Day wrap-up", body, "evening-summary", { openURL: obsidianNoteURL(today) })
   setKeychainDate(LAST_EVENING_KEY, today)
 }
 
@@ -400,40 +434,42 @@ function tomorrowNotePath(fm) {
   return fm.joinPath(fm.joinPath(root, DAILY_FOLDER), `${dateId(tomorrow)}.md`)
 }
 
-function tomorrowPlanIsMissing(fm) {
+function tomorrowPlanStatus(fm) {
   const path = tomorrowNotePath(fm)
-  if (!fm.fileExists(path)) return true
-  return parseTasks(fm.readString(path)).length === 0
+  if (!fm.fileExists(path)) return { missing: true, restDay: false }
+  const content = fm.readString(path)
+  return {
+    missing: parseTasks(content).length === 0,
+    restDay: isRestDay(parseFrontmatter(content)),
+  }
 }
 
 async function maybeSendPlanningNag(fm) {
   const now = new Date()
   if (now.getHours() < PLANNING_NAG_HOUR) return
 
-  let missing
+  let status
   try {
-    missing = tomorrowPlanIsMissing(fm)
+    status = tomorrowPlanStatus(fm)
   } catch (e) {
     return // can't reach the vault right now — don't nag about something unverifiable
   }
-  if (!missing) return
+  if (status.restDay || !status.missing) return
 
   const elapsedMin = (Date.now() - getKeychainTimestamp(LAST_PLANNING_NAG_KEY)) / 60000
   if (elapsedMin < PLANNING_NAG_INTERVAL_MINUTES) return
 
   const message = PLANNING_NAG_MESSAGES[Math.floor(Math.random() * PLANNING_NAG_MESSAGES.length)]
-  const n = new Notification()
-  n.title = "⚠️ No plan for tomorrow"
-  n.body = message
-  n.sound = "alarm"
-  n.threadIdentifier = "planning-nag"
-  n.setTriggerDate(new Date(Date.now() + 2000))
-  await n.schedule()
+  await sendNotification("⚠️ No plan for tomorrow", message, "planning-nag", {
+    sound: "alarm",
+    openURL: obsidianNoteURL(dateId(dateForOffset(-1))),
+  })
 
   setKeychainTimestamp(LAST_PLANNING_NAG_KEY, Date.now())
 }
 
-async function maybeSendUndoneTasksNag(tasks) {
+async function maybeSendUndoneTasksNag(tasks, isRestDayToday) {
+  if (isRestDayToday) return
   const now = new Date()
   if (now.getHours() < UNDONE_NAG_HOUR) return
 
@@ -446,14 +482,12 @@ async function maybeSendUndoneTasksNag(tasks) {
   const base = UNDONE_NAG_MESSAGES[Math.floor(Math.random() * UNDONE_NAG_MESSAGES.length)]
   const listed = pending.slice(0, 3).map((t) => t.text)
   const more = pending.length > listed.length ? ` (+${pending.length - listed.length} more)` : ""
+  const title = `⚠️ ${pending.length} task${pending.length === 1 ? "" : "s"} still undone`
 
-  const n = new Notification()
-  n.title = `⚠️ ${pending.length} task${pending.length === 1 ? "" : "s"} still undone`
-  n.body = `${base}\n${listed.join(", ")}${more}`
-  n.sound = "alarm"
-  n.threadIdentifier = "undone-nag"
-  n.setTriggerDate(new Date(Date.now() + 2000))
-  await n.schedule()
+  await sendNotification(title, `${base}\n${listed.join(", ")}${more}`, "undone-nag", {
+    sound: "alarm",
+    openURL: obsidianNoteURL(todayId()),
+  })
 
   setKeychainTimestamp(LAST_UNDONE_NAG_KEY, Date.now())
 }
@@ -488,11 +522,12 @@ function parseTimeRange(timeStr) {
 // with the task still unchecked. Dedup key is a hash of time+text so it
 // resets naturally when tomorrow's note reuses the same time slot with
 // different (or no) text.
-async function maybeSendTimeBlockNudges(tasks) {
-  if (!TIME_BLOCK_NUDGES_ENABLED) return
+async function maybeSendTimeBlockNudges(tasks, isRestDayToday) {
+  if (!TIME_BLOCK_NUDGES_ENABLED || isRestDayToday) return
   const now = new Date()
   const today = todayId()
   const catchUpMs = TIME_BLOCK_CATCH_UP_MINUTES * 60000
+  const noteURL = obsidianNoteURL(today)
 
   for (const task of tasks) {
     if (!task.time) continue
@@ -505,14 +540,16 @@ async function maybeSendTimeBlockNudges(tasks) {
 
     const startDue = now >= range.start && now.getTime() < range.start.getTime() + catchUpMs
     if (startDue && !keychainDateEquals(startKey, today)) {
-      await sendNotification("Block starting", task.text, "time-block-start")
+      await sendNotification("Block starting", task.text, "time-block-start", { openURL: noteURL })
       setKeychainDate(startKey, today)
     }
 
     if (!task.done) {
       const endDue = now >= range.end && now.getTime() < range.end.getTime() + catchUpMs
       if (endDue && !keychainDateEquals(endKey, today)) {
-        await sendNotification("Block ended, still open", task.text, "time-block-end")
+        await sendNotification("Block ended, still open", task.text, "time-block-end", {
+          openURL: noteURL,
+        })
         setKeychainDate(endKey, today)
       }
     }
@@ -548,7 +585,7 @@ async function maybeSendWeeklyReview(fm) {
   let body = `Habits this week: ${pct}% (${totalDone}/${totalPossible}).`
   body += zeroDays > 0 ? ` ${zeroDays} day(s) at zero.` : " No zero days — keep it up."
 
-  await sendNotification("Weekly review", body, "weekly-review")
+  await sendNotification("Weekly review", body, "weekly-review", { openURL: obsidianNoteURL(today) })
   setKeychainDate(LAST_WEEKLY_REVIEW_KEY, today)
 }
 
@@ -559,25 +596,38 @@ async function maybeSendStreakBreakAlert(fm) {
   let yesterday, dayBefore
   try {
     const root = vaultPath(fm)
-    const completionForOffset = (offset) => {
+    const dayInfoForOffset = (offset) => {
       const path = fm.joinPath(fm.joinPath(root, DAILY_FOLDER), `${dateId(dateForOffset(offset))}.md`)
       if (!fm.fileExists(path)) return null
-      return habitCompletion(parseFrontmatter(fm.readString(path)))
+      const content = fm.readString(path)
+      const frontmatter = parseFrontmatter(content)
+      return { completion: habitCompletion(frontmatter), restDay: isRestDay(frontmatter) }
     }
-    yesterday = completionForOffset(1)
-    dayBefore = completionForOffset(2)
+    yesterday = dayInfoForOffset(1)
+    dayBefore = dayInfoForOffset(2)
   } catch (e) {
     return // vault not reachable right now
   }
 
+  // A deliberate rest day is never evidence of a broken streak.
+  if ((yesterday && yesterday.restDay) || (dayBefore && dayBefore.restDay)) return
+
   const brokenBothDays =
-    yesterday && dayBefore && yesterday.total > 0 && yesterday.done === 0 && dayBefore.total > 0 && dayBefore.done === 0
+    yesterday &&
+    dayBefore &&
+    yesterday.completion &&
+    dayBefore.completion &&
+    yesterday.completion.total > 0 &&
+    yesterday.completion.done === 0 &&
+    dayBefore.completion.total > 0 &&
+    dayBefore.completion.done === 0
   if (!brokenBothDays) return
 
   await sendNotification(
     "Streak broken",
     "Habits hit zero two days running. Don't make it three.",
-    "streak-break"
+    "streak-break",
+    { openURL: obsidianNoteURL(today) }
   )
   setKeychainDate(LAST_STREAK_BREAK_KEY, today)
 }
@@ -660,6 +710,7 @@ async function createWidget() {
 
   const fm = FileManager.local()
   let tasks = []
+  let todayIsRestDay = false
   let errorMessage = null
   try {
     const note = readTodayNote(fm)
@@ -667,6 +718,7 @@ async function createWidget() {
       errorMessage = "No daily note for today."
     } else {
       tasks = parseTasks(note)
+      todayIsRestDay = isRestDay(parseFrontmatter(note))
     }
   } catch (e) {
     errorMessage = String(e.message || e)
@@ -674,12 +726,12 @@ async function createWidget() {
 
   if (config.runsInWidget) {
     const notifiers = [
-      () => maybeSendFocusReminder(tasks),
-      () => maybeSendMorningKickoff(tasks),
-      () => maybeSendEveningSummary(tasks),
+      () => maybeSendFocusReminder(tasks, todayIsRestDay),
+      () => maybeSendMorningKickoff(tasks, todayIsRestDay),
+      () => maybeSendEveningSummary(tasks, todayIsRestDay),
       () => maybeSendPlanningNag(fm),
-      () => maybeSendUndoneTasksNag(tasks),
-      () => maybeSendTimeBlockNudges(tasks),
+      () => maybeSendUndoneTasksNag(tasks, todayIsRestDay),
+      () => maybeSendTimeBlockNudges(tasks, todayIsRestDay),
       () => maybeSendWeeklyReview(fm),
       () => maybeSendStreakBreakAlert(fm),
     ]
