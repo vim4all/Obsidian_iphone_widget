@@ -42,9 +42,11 @@ Per task line, it parses:
 | Element | Syntax | Notes |
 |---|---|---|
 | Completion | `- [ ]` / `- [x]` / `- [X]` | drives strikethrough + widget ordering (open tasks first) |
-| Time range | leading `` H:MM - H:MM `` or `` H:MM - H:MMh `` | shown as a badge; also drives time-block nudges (below) |
+| Time range | leading `` H:MM - H:MM `` or `` H:MM - H:MMh `` | shown as a badge; also drives time-block nudges and overdue highlighting (below) |
 | Tags | `#tagname` anywhere in the line | stripped from display text; first tag sets the widget's colored dot |
 | Wikilinks | `[[Target]]` or `[[Target\|Alias]]` | rendered as plain text (alias, or link target's last path segment) |
+
+Task text wraps up to 2 lines rather than truncating with an ellipsis.
 
 ### Tag colors
 
@@ -54,6 +56,10 @@ timp  → red       tprsn → green   (anything else → gray)
 ```
 
 `timp` (important) is the one tag with logic behind it, not just color — every reminder function below prioritizes `#timp` tasks when deciding what to name or how urgently to nag.
+
+### Overdue tasks
+
+A task with a time range is marked overdue once that range ends and it's still unchecked — the same moment the time-block "ended, still open" nudge (below) fires. Overdue tasks get a red checkbox ring, time badge, and label. Toggle with `OVERDUE_HIGHLIGHT_ENABLED`; color is `OVERDUE_COLOR`. Untimed tasks are never marked overdue, and a task can't be both overdue and done. Since the widget only redraws on refresh (no on-screen animation API for home-screen widgets), this is a steady highlight — there's no flashing variant here the way a persistent desktop process could do.
 
 ### Habit tracking
 
@@ -66,7 +72,7 @@ read: false
 ---
 ```
 
-The ratio of `true` keys drives the color intensity of that day's cell in the "Last 7 Days" heatmap (empty/gray if the note doesn't exist or has no boolean keys).
+The ratio of `true` keys drives the color intensity of that day's cell in the habit heatmap — 7 plain colored squares, oldest to newest, with no title or weekday labels (empty/gray if the note doesn't exist or has no boolean keys).
 
 ### Rest days
 
@@ -165,6 +171,8 @@ All tunable constants live near the top of `ObsidianDailyWidget.js`, grouped by 
 | `DAILY_FOLDER` | `"00_Daily"` | subfolder containing `YYYY-MM-DD.md` notes |
 | `REST_DAY_FRONTMATTER_KEY` | `"day_off"` | frontmatter key marking a rest day |
 | `OBSIDIAN_VAULT_NAME` | `"RemoteKnowledgeBase"` | vault name as known to the Obsidian app, for tap-to-open links |
+| `OVERDUE_HIGHLIGHT_ENABLED` | `true` | master toggle for overdue-task red highlighting |
+| `OVERDUE_COLOR` | `#ff453a` | color used for overdue tasks |
 | `REMINDERS_ENABLED` | `true` | master toggle for focus reminders |
 | `REMINDER_INTERVAL_MINUTES` | `30` | base focus-reminder cadence |
 | `WORK_START_HOUR` / `WORK_END_HOUR` | `9` / `18` | focus-reminder active window |

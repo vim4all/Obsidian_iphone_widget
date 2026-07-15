@@ -86,6 +86,16 @@ const TAG_COLORS = {
 }
 const DEFAULT_TAG_COLOR = new Color("#8e8e93")
 
+// --- Overdue tasks ------------------------------------------------------
+// A task counts as overdue once its own time range has ended and it's still
+// unchecked — the same condition maybeSendTimeBlockNudges' "block ended,
+// still open" nudge fires on, just re-derived here for display. Widgets are
+// static snapshots redrawn only on refresh, with no on-screen animation API,
+// so only a steady highlight is possible (unlike a persistent process, which
+// could also pulse/flash it).
+const OVERDUE_HIGHLIGHT_ENABLED = true
+const OVERDUE_COLOR = new Color("#ff453a")
+
 const WEEK_DAYS = 7
 const GREEN_LEVELS = ["#9be9a8", "#40c463", "#30a14e", "#216e39"]
 
@@ -518,6 +528,13 @@ function parseTimeRange(timeStr) {
   return { start, end }
 }
 
+function isTaskOverdue(task) {
+  if (task.done || !task.time) return false
+  const range = parseTimeRange(task.time)
+  if (!range) return false
+  return new Date() > range.end
+}
+
 // Fires when a task's own scheduled time range starts, and again if it ends
 // with the task still unchecked. Dedup key is a hash of time+text so it
 // resets naturally when tomorrow's note reuses the same time slot with
@@ -645,12 +662,6 @@ function dateId(date) {
   return `${y}-${m}-${day}`
 }
 
-function weekdayInitial(date) {
-  const formatter = new DateFormatter()
-  formatter.dateFormat = "EEEEE"
-  return formatter.string(date)
-}
-
 function buildWeekHabitData(fm) {
   const root = vaultPath(fm)
   const days = []
@@ -684,12 +695,6 @@ function addSymbol(container, name, size, color) {
   img.imageSize = new Size(size, size)
   img.tintColor = color
   return img
-}
-
-function addDivider(widget, color) {
-  const line = widget.addStack()
-  line.size = new Size(0, 1)
-  line.backgroundColor = color
 }
 
 function strikethrough(text) {
@@ -766,6 +771,7 @@ async function createWidget() {
     const visible = ordered.slice(0, limit)
     for (let i = 0; i < visible.length; i++) {
       const task = visible[i]
+      const overdue = OVERDUE_HIGHLIGHT_ENABLED && isTaskOverdue(task)
       const row = widget.addStack()
       row.centerAlignContent()
 
@@ -773,7 +779,7 @@ async function createWidget() {
         row,
         task.done ? "checkmark.circle.fill" : "circle",
         14,
-        task.done ? p.accent : p.divider
+        task.done ? p.accent : overdue ? OVERDUE_COLOR : p.divider
       )
       row.addSpacer(6)
 
@@ -785,13 +791,13 @@ async function createWidget() {
       if (task.time) {
         const timeBadge = mainLine.addText(task.time)
         timeBadge.font = Font.mediumSystemFont(10)
-        timeBadge.textColor = p.accent
+        timeBadge.textColor = overdue ? OVERDUE_COLOR : p.accent
         mainLine.addSpacer(5)
       }
       const label = mainLine.addText(task.done ? strikethrough(task.text) : task.text)
       label.font = Font.systemFont(12)
-      label.textColor = task.done ? p.subtext : p.text
-      label.lineLimit = 1
+      label.textColor = task.done ? p.subtext : overdue ? OVERDUE_COLOR : p.text
+      label.lineLimit = 2
 
       row.addSpacer()
       if (task.tags.length > 0) {
@@ -817,43 +823,21 @@ async function createWidget() {
       weekData = []
     }
 
+    // Deliberately just the colored squares — no "Last 7 Days" title, no
+    // weekday-letter labels underneath, no divider above. All three were cut
+    // for taking up vertical space the color alone doesn't need.
     if (weekData.length > 0) {
-      widget.addSpacer(6)
-      addDivider(widget, p.divider)
-      widget.addSpacer(5)
-
-      const habitHeaderRow = widget.addStack()
-      habitHeaderRow.addSpacer()
-      const habitHeader = habitHeaderRow.addStack()
-      habitHeader.centerAlignContent()
-      addSymbol(habitHeader, "flame.fill", 11, new Color("#ff9f0a"))
-      habitHeader.addSpacer(5)
-      const habitTitle = habitHeader.addText("Last 7 Days")
-      habitTitle.font = Font.boldSystemFont(11)
-      habitTitle.textColor = p.text
-      habitHeaderRow.addSpacer()
-
-      widget.addSpacer(4)
+      widget.addSpacer(7)
 
       const gridRow = widget.addStack()
       gridRow.addSpacer()
       const grid = gridRow.addStack()
       grid.spacing = 6
       for (const day of weekData) {
-        const cell = grid.addStack()
-        cell.layoutVertically()
-        cell.centerAlignContent()
-
-        const square = cell.addStack()
+        const square = grid.addStack()
         square.size = new Size(16, 16)
         square.cornerRadius = 4
         square.backgroundColor = levelColorForDay(day, p)
-
-        cell.addSpacer(3)
-        const label = cell.addText(weekdayInitial(day.date))
-        label.font = Font.systemFont(8)
-        label.textColor = p.subtext
-        label.centerAlignText()
       }
       gridRow.addSpacer()
     }
