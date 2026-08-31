@@ -159,7 +159,18 @@ Scriptable can't configure iOS Screen Time or register an "app opened" trigger i
 2. Turn off "Ask Before Running" if you want it silent.
 3. Add action **Run Script** → this script → set Shortcut Input to **Text**, value exactly: `distraction-guard`
 
-That routes into `runDistractionGuard()`, which reads today's note fresh and shows a blocking alert listing your open `#timp` tasks, with **Back to work** / **Open anyway** buttons, before you continue into the app.
+That routes into `runDistractionGuard()`, which reads today's note fresh and — **only if today actually needs attention** — shows a blocking alert with **Back to work** / **Open anyway** buttons before you continue into the app. Two things count as needing attention:
+
+| Condition | Constant | What the alert says |
+|---|---|---|
+| Today has no daily note | `GUARD_ON_MISSING_DAILY_NOTE` | Names that as the problem — you haven't decided what today is for |
+| A task is past its time block, unchecked | `GUARD_ON_OVERDUE_TASK` | Lists exactly those tasks with their time ranges |
+
+Otherwise the script exits silently and you go straight into the app. A rest day (`day_off: true`) silences it entirely, same as every other nag — turn that off with `GUARD_RESPECTS_REST_DAY`.
+
+**The gate is the point.** This automation fires on every single launch of the app you wired it to. An alert that appears unconditionally shows up dozens of times a week, including on days you're perfectly on track, which is exactly how a speed bump becomes wallpaper you tap through without reading. Gated, it fires rarely — and therefore still registers when it does.
+
+An unreadable vault is silent too, rather than being reported as a missing note: being scolded for not planning your day when the real problem is a broken bookmark is both wrong and unfixable from inside an alert. The widget itself already surfaces vault errors where you can act on them.
 
 ## Configuration reference
 
@@ -187,6 +198,9 @@ All tunable constants live near the top of `ObsidianDailyWidget.js`, grouped by 
 | `TIME_BLOCK_NUDGES_ENABLED` | `true` | master toggle for time-block nudges |
 | `TIME_BLOCK_CATCH_UP_MINUTES` | `20` | tolerance window for time-block nudges |
 | `WEEKLY_REVIEW_DAY` / `WEEKLY_REVIEW_HOUR` | Sunday / `20` | weekly review timing |
+| `GUARD_ON_OVERDUE_TASK` | `true` | distraction guard fires when a task is past its time block |
+| `GUARD_ON_MISSING_DAILY_NOTE` | `true` | distraction guard fires when today has no daily note |
+| `GUARD_RESPECTS_REST_DAY` | `true` | distraction guard stays silent on a `day_off: true` day |
 
 ## Known limitations
 

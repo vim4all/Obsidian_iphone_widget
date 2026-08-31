@@ -145,9 +145,24 @@ const LAST_EVENING_KEY = "obsidianWidget.lastEveningDate"
 // 2. Turn OFF "Ask Before Running" if you want it silent.
 // 3. Add action "Run Script" > this file > set Shortcut Input to Text,
 //    value exactly: distraction-guard
-// That calls runDistractionGuard() below, which surfaces your open #timp
-// tasks and asks you to confirm before continuing into the app.
+// That calls runDistractionGuard() below, which asks you to confirm before
+// continuing into the app — but only when today actually needs attention.
+//
+// The gate is the point. This automation fires on every single launch of
+// the app you wired it to, so an alert that appears unconditionally shows
+// up dozens of times a week including on days you're perfectly on track —
+// which is exactly how a speed bump turns into wallpaper you tap through
+// without reading. Gated on the two conditions below it fires rarely, and
+// therefore still registers when it does. When nothing is wrong the script
+// exits silently and you go straight into the app.
 const DISTRACTION_GUARD_PARAM = "distraction-guard"
+// Same two conditions as ../obsidian_browser_widget's blockOnOverdueTask /
+// blockOnMissingDailyNote (named GUARD_ON_* here because this platform
+// can't actually block anything — iOS gives no app-blocking API to a
+// Scriptable script, only this speed bump).
+const GUARD_ON_OVERDUE_TASK = true
+const GUARD_ON_MISSING_DAILY_NOTE = true
+const GUARD_RESPECTS_REST_DAY = true
 
 const PLANNING_NAG_HOUR = 22
 const PLANNING_NAG_INTERVAL_MINUTES = 10
@@ -415,24 +430,66 @@ async function maybeSendEveningSummary(tasks, isRestDayToday) {
   setKeychainDate(LAST_EVENING_KEY, today)
 }
 
-async function runDistractionGuard() {
-  const fm = FileManager.local()
-  let tasks = []
-  try {
-    const note = readTodayNote(fm)
-    if (note) tasks = parseTasks(note)
-  } catch (e) {
-    // Show the guard even if the vault can't be read right now.
+// Decides whether today actually needs attention. Mirrors evaluateGuard()
+// in ../obsidian_browser_widget/src/distractionGuard.js and
+// ../obsidian_windows_widget/src/distractionGuard.js — same two conditions,
+// same rest-day escape — so the three stay easy to diff.
+function evaluateGuard(noteExists, tasks, isRestDayToday) {
+  const reasons = []
+  let overdueTasks = []
+
+  if (GUARD_RESPECTS_REST_DAY && isRestDayToday) {
+    return { needsAttention: false, reasons, overdueTasks }
   }
 
-  const pendingImportant = tasks.filter((t) => !t.done && t.tags.includes("timp"))
+  if (GUARD_ON_MISSING_DAILY_NOTE && !noteExists) {
+    reasons.push("no-daily-note")
+  }
+
+  if (GUARD_ON_OVERDUE_TASK && noteExists) {
+    overdueTasks = tasks.filter((t) => isTaskOverdue(t))
+    if (overdueTasks.length > 0) reasons.push("overdue-tasks")
+  }
+
+  return { needsAttention: reasons.length > 0, reasons, overdueTasks }
+}
+
+async function runDistractionGuard() {
+  const fm = FileManager.local()
+  let noteExists = false
+  let tasks = []
+  let isRestDayToday = false
+
+  try {
+    const note = readTodayNote(fm)
+    noteExists = note !== null
+    if (note) {
+      tasks = parseTasks(note)
+      isRestDayToday = isRestDay(parseFrontmatter(note))
+    }
+  } catch (e) {
+    // Deliberate reversal of this function's old behavior, which showed the
+    // alert even on an unreadable vault. That was safe when the alert was
+    // unconditional, but now an unreadable vault can't be told apart from a
+    // missing note — and scolding you for not planning your day when the
+    // real problem is a broken bookmark is both wrong and unfixable from
+    // inside an alert. Stay silent instead; the widget itself already
+    // surfaces vault errors where they can actually be acted on.
+    return
+  }
+
+  const state = evaluateGuard(noteExists, tasks, isRestDayToday)
+  if (!state.needsAttention) return // on track — straight into the app, no interruption
 
   const alert = new Alert()
   alert.title = "Before you scroll..."
-  alert.message =
-    pendingImportant.length > 0
-      ? `Still open:\n${pendingImportant.map((t) => `- ${t.text}`).join("\n")}`
-      : "No urgent tasks pending. Keep it short."
+  if (state.reasons.includes("no-daily-note")) {
+    alert.message =
+      "There's no daily note for today yet.\n\nYou haven't decided what today is for — that's the thing to fix, not the scrolling."
+  } else {
+    const lines = state.overdueTasks.map((t) => `- ${t.time ? `${t.time}  ` : ""}${t.text}`)
+    alert.message = `Past their time block, still unchecked:\n${lines.join("\n")}`
+  }
   alert.addAction("Back to work")
   alert.addDestructiveAction("Open anyway")
   await alert.presentAlert()
