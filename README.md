@@ -51,8 +51,9 @@ Task text wraps up to 2 lines rather than truncating with an ellipsis.
 ### Tag colors
 
 ```js
-tstrt → purple    twrk  → blue    tprj → orange
-timp  → red       tprsn → green   (anything else → gray)
+tstrt → purple    twrk  → blue    tprj → orange    tuniv → teal
+timp  → red       tprsn → green   tdeep → indigo   trest → mint
+(anything else → gray)
 ```
 
 `timp` (important) is the one tag with logic behind it, not just color — every reminder function below prioritizes `#timp` tasks when deciding what to name or how urgently to nag.

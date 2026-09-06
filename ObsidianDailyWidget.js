@@ -83,6 +83,9 @@ const TAG_COLORS = {
   tprj: new Color("#ff9f0a"),
   timp: new Color("#ff453a"),
   tprsn: new Color("#30d158"),
+  tuniv: new Color("#64d2ff"),
+  tdeep: new Color("#5e5ce6"),
+  trest: new Color("#00c7be"),
 }
 const DEFAULT_TAG_COLOR = new Color("#8e8e93")
 
@@ -264,8 +267,12 @@ function parseTasks(markdown) {
     let text = m[2].trim()
     if (!text) continue
 
-    const tags = [...text.matchAll(/#(\w+)/g)].map((mm) => mm[1])
-    text = text.replace(/#\w+/g, "").trim()
+    // \w+ alone stops at "/", so a project-key tag like #p/dcr would be
+    // captured as bare "p" and leave a dangling "/dcr" in the display text.
+    // Obsidian tags allow "/" for nesting and "-", so the tag body matches
+    // both.
+    const tags = [...text.matchAll(/#([\w][\w/-]*)/g)].map((mm) => mm[1])
+    text = text.replace(/#[\w][\w/-]*/g, "").trim()
     text = wikiLinkToText(text)
 
     const timeMatch = text.match(/^(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}h?)\s*/)
